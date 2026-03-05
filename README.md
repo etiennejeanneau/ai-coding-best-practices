@@ -57,6 +57,7 @@ Implement in this order. Each item builds on the previous ones.
 | [06](06-terraform-tooling.md) | Terraform Tooling | fmt, validate, tflint, and IaC pipeline patterns |
 | [07](07-ai-agent-configuration.md) | AI Agent Configuration | Writing and maintaining AI agent instruction files |
 | [08](08-story-writing-with-ai.md) | Story Writing with AI | Breaking work into AI-friendly, reviewable units |
+| [09](09-dev-containers.md) | Dev Containers | Containerized environments for consistent tooling and agent sandboxing |
 
 ### Examples
 
