@@ -1,0 +1,94 @@
+# Pre-commit hooks for local validation
+# Install: pip install pre-commit
+# Setup: pre-commit install
+# Run manually: pre-commit run --all-files
+
+repos:
+  # General file checks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+        args: ['--unsafe']  # Allow custom YAML tags (e.g., CloudFormation, GitHub Actions)
+      - id: check-json
+      - id: check-added-large-files
+        args: ['--maxkb=1000']
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: mixed-line-ending
+
+  # Python code formatting and linting with Ruff
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      - id: ruff
+        args: ['--fix']
+        files: \.py$
+      - id: ruff-format
+        files: \.py$
+
+  # Python security checks
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.7.6
+    hooks:
+      - id: bandit
+        args: ['-c', 'pyproject.toml']
+        additional_dependencies: ['bandit[toml]']
+        files: \.py$
+        exclude: tests/
+
+  # Python cognitive complexity analysis
+  - repo: https://github.com/rohaquinlop/complexipy-pre-commit
+    rev: v4.2.0
+    hooks:
+      - id: complexipy
+
+  # Terraform formatting and validation
+  # NOTE: Requires Docker or WSL on Windows. If unavailable locally,
+  # comment out this block and rely on CI/CD enforcement instead.
+  - repo: https://github.com/antonbabenko/pre-commit-terraform
+    rev: v1.88.0
+    hooks:
+      - id: terraform_fmt
+        args:
+          - --args=-recursive
+
+      - id: terraform_validate
+        args:
+          - --hook-config=--retry-once-with-cleanup=true
+          - --tf-init-args=-backend=false
+
+      - id: terraform_tflint
+        args:
+          - --args=--config=__GIT_WORKING_DIR__/infra/.tflint.hcl
+          - --hook-config=--parallelism-ci-cpu-cores=1
+
+  # Commit message validation (conventional commits)
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.1.0
+    hooks:
+      - id: commitizen
+        stages: [commit-msg]
+
+  # Secrets detection
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.4.0
+    hooks:
+      - id: detect-secrets
+        args: ['--baseline', '.secrets.baseline']
+
+# Exclude patterns - adjust to your project structure
+exclude: |
+  (?x)^(
+    \.git/|
+    \.github/|
+    \.venv/|
+    venv/|
+    __pycache__/|
+    \.terraform/|
+    \.terraform\.lock\.hcl|
+    node_modules/|
+    \.pytest_cache/
+  )

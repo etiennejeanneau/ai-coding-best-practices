@@ -1,0 +1,12 @@
+{
+  "extends": ["@commitlint/config-conventional"],
+  "rules": {
+    "type-enum": [
+      2,
+      "always",
+      ["feat", "fix", "hotfix", "docs", "style", "refactor", "test", "chore"]
+    ],
+    "scope-empty": [0],
+    "subject-case": [2, "never", ["upper-case"]]
+  }
+}

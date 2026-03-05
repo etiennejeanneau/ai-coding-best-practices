@@ -1,0 +1,191 @@
+name: Terraform Plan PR Comment
+
+on:
+  pull_request:
+    branches: [develop, staging, main]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/terraform-plan-pr.yaml'
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  terraform-plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    # environment: dev  # Uncomment if using environment-scoped secrets
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: latest
+          terraform_wrapper: false
+
+      # --- Cloud Authentication ---
+      # Add your cloud provider authentication step here.
+      # Examples:
+      #
+      # AWS:
+      # - name: Configure AWS credentials
+      #   uses: aws-actions/configure-aws-credentials@v4
+      #   with:
+      #     role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+      #     aws-region: us-east-1
+      #
+      # Azure:
+      # - name: Azure Login
+      #   uses: azure/login@v2
+      #   with:
+      #     client-id: ${{ secrets.AZURE_CLIENT_ID }}
+      #     tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+      #     subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      #
+      # GCP:
+      # - name: Authenticate to Google Cloud
+      #   uses: google-github-actions/auth@v2
+      #   with:
+      #     workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY }}
+      #     service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Terraform Format Check
+        id: fmt
+        run: |
+          cd infra
+          terraform fmt -check -recursive
+        continue-on-error: true
+
+      - name: Terraform Init
+        id: init
+        run: |
+          cd infra
+          terraform init -backend=false  # Use -backend=false for validation-only, or configure backend
+
+      - name: Terraform Validate
+        id: validate
+        run: |
+          cd infra
+          terraform validate -no-color
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          cd infra
+          terraform plan -no-color -out=tfplan 2>&1 | tee plan_output.txt
+          PLAN_EXIT_CODE=${PIPESTATUS[0]}
+          echo "exit_code=$PLAN_EXIT_CODE" >> $GITHUB_OUTPUT
+          cat plan_output.txt > /tmp/plan_output.txt
+        continue-on-error: true
+
+      - name: Generate Plan Summary
+        id: summary
+        if: always()
+        run: |
+          cd infra
+          if [ -f plan_output.txt ]; then
+            ADD_COUNT=$(grep -c "will be created" plan_output.txt || true)
+            CHANGE_COUNT=$(grep -Ec "will be updated( in-place)?" plan_output.txt || true)
+            DESTROY_COUNT=$(grep -c "will be destroyed" plan_output.txt || true)
+            echo "add_count=${ADD_COUNT:-0}" >> $GITHUB_OUTPUT
+            echo "change_count=${CHANGE_COUNT:-0}" >> $GITHUB_OUTPUT
+            echo "destroy_count=${DESTROY_COUNT:-0}" >> $GITHUB_OUTPUT
+          else
+            echo "add_count=0" >> $GITHUB_OUTPUT
+            echo "change_count=0" >> $GITHUB_OUTPUT
+            echo "destroy_count=0" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Post Plan Comment to PR
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            let planOutput = '';
+            try {
+              planOutput = fs.readFileSync('/tmp/plan_output.txt', 'utf8');
+            } catch (error) {
+              planOutput = 'Plan output not available. Check previous steps for errors.';
+            }
+
+            const fmtOk = '${{ steps.fmt.outcome }}' === 'success';
+            const initOk = '${{ steps.init.outcome }}' === 'success';
+            const valOk = '${{ steps.validate.outcome }}' === 'success';
+            const planOk = '${{ steps.plan.outcome }}' === 'success';
+
+            const addCount = Number('${{ steps.summary.outputs.add_count || 0 }}');
+            const changeCount = Number('${{ steps.summary.outputs.change_count || 0 }}');
+            const destroyCount = Number('${{ steps.summary.outputs.destroy_count || 0 }}');
+
+            let planSection = planOutput;
+            if (planOutput.length > 60000) {
+              planSection = planOutput.substring(0, 60000) + '\n\n... (truncated)';
+            }
+
+            const ok = (v) => v ? 'Pass' : 'FAIL';
+            const output = `## Terraform Plan
+
+            **Branch**: \`${{ github.head_ref }}\`
+
+            | Step | Status |
+            |------|--------|
+            | Format | ${ok(fmtOk)} |
+            | Init | ${ok(initOk)} |
+            | Validate | ${ok(valOk)} |
+            | Plan | ${ok(planOk)} |
+
+            | Action | Count |
+            |--------|-------|
+            | Create | ${addCount} |
+            | Update | ${changeCount} |
+            | Destroy | ${destroyCount} |
+
+            ${destroyCount > 0 ? '**Warning**: This plan will destroy ' + destroyCount + ' resource(s). Review carefully.' : ''}
+
+            <details>
+            <summary>Full Terraform Plan Output</summary>
+
+            \`\`\`terraform
+            ${planSection}
+            \`\`\`
+
+            </details>
+
+            <sub>Plan for commit ${{ github.event.pull_request.head.sha }}</sub>
+            `;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            const botComment = comments.find(c =>
+              c.user.type === 'Bot' && c.body.includes('## Terraform Plan')
+            );
+
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: botComment.id,
+                body: output
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: output
+              });
+            }
+
+      - name: Fail on plan error
+        if: steps.plan.outcome == 'failure'
+        run: exit 1
